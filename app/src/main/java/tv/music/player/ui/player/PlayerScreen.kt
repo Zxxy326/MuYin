@@ -73,6 +73,8 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -159,7 +161,6 @@ import tv.music.player.core.playback.PlayerSnapshot
 import tv.music.player.core.playback.formatDuration
 import tv.music.player.core.settings.AppSettings
 import tv.music.player.core.settings.LyricStyle
-import tv.music.player.core.settings.PlayerLayout
 import tv.music.player.core.settings.SettingsRepository
 import tv.music.player.core.settings.formatLyricOffset
 import tv.music.player.core.theme.LocalTvAccent
@@ -188,20 +189,27 @@ fun PlayerScreen(
     onBack: () -> Unit,
 ) {
     val snapshot by playback.state.collectAsStateWithLifecycle()
-    // 逐帧读取播放进度，驱动逐字歌词平滑填充（避免 400ms ticker 造成的卡顿）
-    var framePositionMs by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(snapshot.isPlaying, snapshot.track.id) {
-        if (snapshot.track.usesPlayer && snapshot.isPlaying) {
-            while (true) {
-                withFrameNanos { framePositionMs = playback.player.currentPosition.coerceAtLeast(0L) }
+    val splitLayout = settings.lyricStyle == LyricStyle.SPLIT
+    // 进度只写入 State，由歌词叶子读取；双栏布局按 120ms 快照驱动，只有逐字歌词才逐帧取进度。
+    val framePositionMs = remember { mutableLongStateOf(0L) }
+    LaunchedEffect(snapshot.track.usesPlayer, snapshot.isPlaying, snapshot.track.id, splitLayout) {
+        if (splitLayout || !snapshot.track.usesPlayer || !snapshot.isPlaying) return@LaunchedEffect
+        while (true) {
+            withFrameNanos {
+                framePositionMs.longValue = playback.player.currentPosition.coerceAtLeast(0L)
             }
         }
     }
-    val lyricPositionMs = if (snapshot.track.usesPlayer && snapshot.isPlaying) framePositionMs else snapshot.positionMs
+    LaunchedEffect(snapshot.positionMs, snapshot.track.usesPlayer, snapshot.isPlaying, snapshot.track.id, splitLayout) {
+        if (splitLayout || !snapshot.track.usesPlayer || !snapshot.isPlaying) {
+            framePositionMs.longValue = snapshot.positionMs
+        }
+    }
+    val trackKey = remember(snapshot.track) { snapshot.track.libraryKey() }
     val favorites by library.favorites.collectAsStateWithLifecycle()
-    val isFavorite = favorites.any { it.libraryKey() == snapshot.track.libraryKey() }
+    val isFavorite = remember(favorites, trackKey) { favorites.any { it.libraryKey() == trackKey } }
     val downloadEntries by downloads.entries.collectAsStateWithLifecycle()
-    val downloadEntry = downloadEntries.firstOrNull { it.key == snapshot.track.libraryKey() }
+    val downloadEntry = remember(downloadEntries, trackKey) { downloadEntries.firstOrNull { it.key == trackKey } }
     val cover = rememberCoverArt(snapshot.track.artworkUrl)
     val accent = LocalTvAccent.current
     val capsule = LocalCapsuleHost.current
@@ -227,15 +235,16 @@ fun PlayerScreen(
     var lyricMatchError by remember { mutableStateOf<String?>(null) }
 
     val style = settings.lyricStyle
-    val splitLayout = settings.playerLayout == PlayerLayout.SPLIT
-    val lyricsKey = listOf(
-        snapshot.track.id,
-        snapshot.track.onlineSource,
-        snapshot.track.onlineSongId,
-        snapshot.track.onlineSongNumericId,
-        snapshot.track.title,
-        snapshot.track.artist,
-    ).joinToString("|")
+    val lyricsKey = remember(snapshot.track) {
+        listOf(
+            snapshot.track.id,
+            snapshot.track.onlineSource,
+            snapshot.track.onlineSongId,
+            snapshot.track.onlineSongNumericId,
+            snapshot.track.title,
+            snapshot.track.artist,
+        ).joinToString("|")
+    }
 
     LaunchedEffect(lyricsKey, lyricsAttempt) {
         lyricsState = LyricsState.Loading
@@ -305,6 +314,12 @@ fun PlayerScreen(
                 runCatching { stageRequester.requestFocus() }
             }
         }
+    }
+
+    LaunchedEffect(lyricsPanelVisible, lyricsMatchVisible) {
+        if (!lyricsPanelVisible && !lyricsMatchVisible) return@LaunchedEffect
+        delay(40)
+        runCatching { stageRequester.requestFocus() }
     }
 
     LaunchedEffect(chromeTick, chromeVisible, controlsVisible, queueVisible, lyricsPanelVisible, lyricsMatchVisible, sourcePanelVisible) {
@@ -621,7 +636,7 @@ fun PlayerScreen(
                 state = lyricsState,
                 settings = settings,
                 coverImage = cover,
-                renderPositionMs = lyricPositionMs,
+                positionMs = framePositionMs,
                 favorite = isFavorite,
                 group = group,
                 playback = playback,
@@ -638,7 +653,7 @@ fun PlayerScreen(
                         settings = settings,
                         style = style,
                         coverImage = cover,
-                        renderPositionMs = lyricPositionMs,
+                        renderPositionMs = framePositionMs.longValue,
                     )
                 }
             }
@@ -807,7 +822,7 @@ private fun SplitPlayerLayout(
     state: LyricsState,
     settings: AppSettings,
     coverImage: tv.music.player.core.theme.CoverArt,
-    renderPositionMs: Long,
+    positionMs: State<Long>,
     favorite: Boolean,
     group: TvFocusGroup,
     playback: PlaybackController,
@@ -960,7 +975,7 @@ private fun SplitPlayerLayout(
             SplitLyricsPanel(
                 state = state,
                 settings = settings,
-                positionMs = renderPositionMs,
+                positionMs = positionMs,
             )
         }
     }
@@ -1073,7 +1088,7 @@ private fun SplitQualityPill(label: String) {
 private fun SplitLyricsPanel(
     state: LyricsState,
     settings: AppSettings,
-    positionMs: Long,
+    positionMs: State<Long>,
 ) {
     when (state) {
         LyricsState.Loading -> SplitLyricsMessage("正在获取歌词…")
@@ -1115,11 +1130,14 @@ private fun SplitLyricsMessage(
 @Composable
 private fun SplitLyrics(
     lyrics: Lyrics,
-    positionMs: Long,
+    positionMs: State<Long>,
     settings: AppSettings,
 ) {
     val scale = settings.lyricSize.scale
-    val currentIndex = lyrics.indexAt(positionMs, settings.lyricOffsetMs.toLong())
+    // 只在当前行变化时重组歌词列表，而不是每一帧都重组。
+    val currentIndex by remember(lyrics, positionMs, settings.lyricOffsetMs) {
+        derivedStateOf { lyrics.indexAt(positionMs.value, settings.lyricOffsetMs.toLong()) }
+    }
     val scrollState = rememberScrollState()
     var viewportPx by remember { mutableIntStateOf(0) }
     val heights = remember(lyrics) { mutableStateMapOf<Int, Int>() }
@@ -1598,7 +1616,7 @@ private fun LyricsView(
                     track = snapshot.track,
                     coverImage = coverImage,
                 )
-                LyricStyle.CLOCK -> Unit
+                LyricStyle.CLOCK, LyricStyle.SPLIT -> Unit
             }
         }
     }
@@ -2243,6 +2261,41 @@ private fun StylePreview(style: LyricStyle) {
         contentAlignment = Alignment.Center,
     ) {
         when (style) {
+            LyricStyle.SPLIT -> Row(
+                Modifier.fillMaxSize().padding(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(accent.copy(alpha = 0.55f)),
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Box(
+                        Modifier
+                            .width(34.dp)
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White.copy(alpha = 0.9f)),
+                    )
+                    Box(
+                        Modifier
+                            .width(26.dp)
+                            .height(2.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White.copy(alpha = 0.38f)),
+                    )
+                    Box(
+                        Modifier
+                            .width(30.dp)
+                            .height(2.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White.copy(alpha = 0.26f)),
+                    )
+                }
+            }
             LyricStyle.WAVE -> Box(
                 Modifier
                     .fillMaxSize()

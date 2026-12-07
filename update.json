@@ -1,8 +1,8 @@
 {
-  "versionCode": 33,
-  "versionName": "0.11.19",
-  "apkUrl": "https://github.com/Zxxy326/MuYin/releases/download/v0.11.19/MuYin-0.11.19-public.apk",
-  "sha256": "fcc904806804e492a42cb6999491ade1d19e1a43b077b198685b2b09a32a3564",
+  "versionCode": 34,
+  "versionName": "0.11.20",
+  "apkUrl": "https://github.com/Zxxy326/MuYin/releases/download/v0.11.20/MuYin-0.11.20-public.apk",
+  "sha256": "782fd4da1a40fa82ace5c975ba82d5ab3dd8506225f97e70d4b04fdfa22f26ce",
   "sizeBytes": 25823374,
-  "notes": "0.11.19：把歌词字体从 36.6MB 可变字体实例化为 15.5MB 静态字体，并移除阿里妈妈方圆体，公开 APK 从 42.8MB 降到 25.8MB；全 App 统一使用 PingFang SC Inter（覆盖中英日韩），播放页歌词使用 700 字重（合成粗体）；保留影院双栏、首页/播放页歌词行距、长标题两行、5dp 进度条、弹簧滚动和低版本软件模糊兜底。"
+  "notes": "0.11.20：播放页性能优化，逐帧进度不再触发整页重组，双栏歌词只在当前行变化时重组；同一首歌实测 90th 帧耗时 31ms → 18ms，legacy jank 97% → 10%。播放页布局合并进歌词样式：影院双栏 / 动感涟漪 / 简约 / 精简时钟，可在设置与播放页 MENU 轮盘中直接切换，旧布局设置自动迁移；修复 MENU 样式轮盘 OK 键被播放按钮抢占的问题。"
 }

@@ -17,16 +17,11 @@ enum class LyricSize(val label: String, val scale: Float) {
 enum class LyricStyle(
     val label: String,
     val hint: String,
-    val supportsSplit: Boolean = false,
 ) {
+    SPLIT("影院双栏", "左封面右歌词，当前句清晰、其余虚化"),
     WAVE("动感涟漪", "封面取色，左右推出的同心光带"),
     SIMPLE("简约", "模糊封面，描边歌名与台阶歌词"),
     CLOCK("精简时钟", "模糊封面，大号时间背景板"),
-}
-
-enum class PlayerLayout(val label: String) {
-    SPLIT("影院 · 左封面右歌词"),
-    CENTERED("全屏歌词"),
 }
 
 /** 正值表示歌词提前出现。 */
@@ -55,10 +50,9 @@ data class AppSettings(
     val animationsEnabled: Boolean = true,
     val blurBackground: Boolean = true,
     val lyricSize: LyricSize = LyricSize.MEDIUM,
-    val lyricStyle: LyricStyle = LyricStyle.WAVE,
+    val lyricStyle: LyricStyle = LyricStyle.SPLIT,
     val showLyricTranslation: Boolean = true,
     val lyricOffsetMs: Int = 0,
-    val playerLayout: PlayerLayout = PlayerLayout.SPLIT,
     val quality: AudioQuality = AudioQuality.HIGH,
     val gaplessPlayback: Boolean = true,
     val fadeInOut: Boolean = false,

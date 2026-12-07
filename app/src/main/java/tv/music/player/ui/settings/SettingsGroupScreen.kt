@@ -380,23 +380,9 @@ private fun buildEntries(
                 },
             ),
             SettingEntry.Choice(
-                key = "playerLayout",
-                title = "播放页布局",
-                subtitle = "影院双栏为默认；全屏歌词保留涟漪/简约/时钟样式",
-                value = settings.playerLayout.label,
-                onNext = {
-                    val next = settings.playerLayout.next()
-                    save("播放页布局：${next.label}") { repository.setPlayerLayout(next) }
-                },
-                onPrevious = {
-                    val previous = settings.playerLayout.previous()
-                    save("播放页布局：${previous.label}") { repository.setPlayerLayout(previous) }
-                },
-            ),
-            SettingEntry.Choice(
                 key = "lyricStyle",
                 title = "歌词样式",
-                subtitle = "3 种横屏动效：动感涟漪 / 简约 / 精简时钟",
+                subtitle = "4 种横屏样式：影院双栏 / 动感涟漪 / 简约 / 精简时钟",
                 value = settings.lyricStyle.label,
                 onNext = {
                     val next = settings.lyricStyle.next()

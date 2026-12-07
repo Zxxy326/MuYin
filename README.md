@@ -20,7 +20,7 @@
 - **在线播放**：LX 音源脚本解析取流，多脚本并发与失败自动换源，MediaSession 后台播放与媒体键
 - **热门榜单**：QQ 音乐热歌 / 飙升榜与网易云飙升 / 热歌榜，整榜播放、下一首播放与加入队列
 - **首页推荐**：继续听与猜你喜欢，按最近播放歌手在本地生成，无账号也可用
-- **横屏歌词动效**：动感涟漪 / 简约 / 精简时钟，封面动态取色、歌词偏移与手动匹配；音源歌词优先，缺失时自动匹配
+- **歌词样式**：影院双栏 / 动感涟漪 / 简约 / 精简时钟，封面动态取色、歌词偏移与手动匹配；音源歌词优先，缺失时自动匹配
 - **播放队列**：OK 切歌，MENU 上移 / 下移 / 置顶 / 删除；搜索结果可下一首播放或加入队列，队列标记来源
 - **本地音乐**：设备媒体库、文件夹导入、SMB2/3 只读流式播放、歌曲下载与离线播放，自动读取内嵌封面与歌词
 - **账号**：网易云扫码登录、Cookie 文件导入或直接粘贴、我的歌单整单播放
@@ -41,7 +41,6 @@
 | Compose for TV | 1.1.0 | |
 | 播放内核 | Media3 1.10.1 | `MediaSessionService` + `MediaController` |
 | 音源引擎 | LX QuickJS | `wang.harlon.quickjs:wrapper-android` |
-| 字体 | 阿里妈妈方圆体 | 可变字体，全局界面字体 |
 
 ## 构建
 
@@ -80,10 +79,9 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 | [QuickJS-Android](https://github.com/wangharlon/QuickJS-Android) | QuickJS 的 Android 封装 |
 | [jcifs-ng](https://github.com/AgNO3/jcifs-ng) | SMB2/3 客户端 |
 | [ZXing](https://github.com/zxing/zxing) | 二维码生成 |
-| 阿里妈妈方圆体 | 全局字体，阿里巴巴免费商用字体 |
 
 ## 许可证与免责声明
 
-- 本项目以 **GNU General Public License v3.0** 发布，见 [LICENSE](LICENSE)；第三方组件与字体声明见 [NOTICE](NOTICE)。
+- 本项目以 **GNU General Public License v3.0** 发布，见 [LICENSE](LICENSE)；第三方组件声明见 [NOTICE](NOTICE)。
 - 项目对接的是**非官方**接口，涉及的音乐内容版权归原权利人所有。仅供个人学习与自用，请在合法授权范围内使用。
 - 使用本项目产生的一切后果由使用者自行承担。

@@ -37,16 +37,21 @@ class SettingsRepository(private val context: Context) {
         .catch { error -> if (error is IOException) emit(emptyPreferences()) else throw error }
         .map { prefs ->
             val defaults = AppSettings()
+            // 旧版分开存“布局 + 歌词样式”；双栏成为样式后，只有旧值明确为 CENTERED 才恢复全屏样式。
+            val lyricStyle = if (prefs[Keys.playerLayout] == "CENTERED") {
+                prefs[Keys.lyricStyle].toEnumOrNull<LyricStyle>() ?: defaults.lyricStyle
+            } else {
+                LyricStyle.SPLIT
+            }
             AppSettings(
                 accentMode = prefs[Keys.accentMode].toEnumOr(defaults.accentMode),
                 animationsEnabled = prefs[Keys.animations] ?: defaults.animationsEnabled,
                 blurBackground = prefs[Keys.blur] ?: defaults.blurBackground,
                 lyricSize = prefs[Keys.lyricSize].toEnumOr(defaults.lyricSize),
-                lyricStyle = prefs[Keys.lyricStyle].toEnumOr(defaults.lyricStyle),
+                lyricStyle = lyricStyle,
                 showLyricTranslation = prefs[Keys.lyricTranslation] ?: defaults.showLyricTranslation,
                 lyricOffsetMs = (prefs[Keys.lyricOffset] ?: defaults.lyricOffsetMs)
                     .coerceIn(-5_000, 5_000),
-                playerLayout = prefs[Keys.playerLayout].toEnumOr(defaults.playerLayout),
                 quality = prefs[Keys.quality].toEnumOr(defaults.quality),
                 gaplessPlayback = prefs[Keys.gapless] ?: defaults.gaplessPlayback,
                 fadeInOut = prefs[Keys.fade] ?: defaults.fadeInOut,
@@ -58,10 +63,14 @@ class SettingsRepository(private val context: Context) {
     suspend fun setAnimationsEnabled(enabled: Boolean) = put(Keys.animations, enabled)
     suspend fun setBlurBackground(enabled: Boolean) = put(Keys.blur, enabled)
     suspend fun setLyricSize(size: LyricSize) = put(Keys.lyricSize, size.name)
-    suspend fun setLyricStyle(style: LyricStyle) = put(Keys.lyricStyle, style.name)
+    suspend fun setLyricStyle(style: LyricStyle) {
+        context.dataStore.edit {
+            it[Keys.lyricStyle] = style.name
+            it[Keys.playerLayout] = if (style == LyricStyle.SPLIT) "SPLIT" else "CENTERED"
+        }
+    }
     suspend fun setShowLyricTranslation(enabled: Boolean) = put(Keys.lyricTranslation, enabled)
     suspend fun setLyricOffset(offsetMs: Int) = put(Keys.lyricOffset, offsetMs.coerceIn(-5_000, 5_000))
-    suspend fun setPlayerLayout(layout: PlayerLayout) = put(Keys.playerLayout, layout.name)
     suspend fun setQuality(quality: AudioQuality) = put(Keys.quality, quality.name)
     suspend fun setGapless(enabled: Boolean) = put(Keys.gapless, enabled)
     suspend fun setFadeInOut(enabled: Boolean) = put(Keys.fade, enabled)
@@ -73,4 +82,7 @@ class SettingsRepository(private val context: Context) {
 }
 
 private inline fun <reified T : Enum<T>> String?.toEnumOr(default: T): T =
-    this?.let { runCatching { enumValueOf<T>(it) }.getOrNull() } ?: default
+    toEnumOrNull() ?: default
+
+private inline fun <reified T : Enum<T>> String?.toEnumOrNull(): T? =
+    this?.let { runCatching { enumValueOf<T>(it) }.getOrNull() }
