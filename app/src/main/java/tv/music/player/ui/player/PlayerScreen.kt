@@ -1207,7 +1207,7 @@ private fun SplitLyricRow(
                 fontFamily = TvFonts.lyricsFamily,
                 fontSize = fontSize.sp,
                 lineHeight = (fontSize * 1.5f).sp,
-                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                fontWeight = FontWeight.Bold,
                 platformStyle = PlatformTextStyle(includeFontPadding = true),
             ),
             color = Color.White.copy(alpha = alpha),

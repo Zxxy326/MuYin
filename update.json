@@ -1,8 +1,8 @@
 {
-  "versionCode": 32,
-  "versionName": "0.11.18",
-  "apkUrl": "https://github.com/Zxxy326/MuYin/releases/download/v0.11.18/MuYin-0.11.18-public.apk",
-  "sha256": "fc5088a6755ddfeeba7033e3f98f93e8a2d006dcefd623dbdf131780e1d3cfa0",
-  "sizeBytes": 42836834,
-  "notes": "0.11.18：默认启用影院双栏播放页（左封面右歌词、280dp 左栏、控制区与封面同宽、42/38sp 歌词、5dp 进度条、弹簧滚动、已唱/未唱歌词模糊）；歌词改用 PingFang SC Inter（覆盖中英日韩），低版本增加软件模糊兜底；首页歌词行距加大、播放页长标题支持两行；同步上游 1.8.0–1.8.7 的播放错误中文化、手机伴侣音量/静音、搜索历史增强、LX 超时与解析预算收紧；高清封面链路升级（QQ 1500/网易云 1300、磁盘缓存、启动预取、低清多源兜底）；返回键二次确认退出，离开应用继续强制暂停。"
+  "versionCode": 33,
+  "versionName": "0.11.19",
+  "apkUrl": "https://github.com/Zxxy326/MuYin/releases/download/v0.11.19/MuYin-0.11.19-public.apk",
+  "sha256": "fcc904806804e492a42cb6999491ade1d19e1a43b077b198685b2b09a32a3564",
+  "sizeBytes": 25823374,
+  "notes": "0.11.19：把歌词字体从 36.6MB 可变字体实例化为 15.5MB 静态字体，并移除阿里妈妈方圆体，公开 APK 从 42.8MB 降到 25.8MB；全 App 统一使用 PingFang SC Inter（覆盖中英日韩），播放页歌词使用 700 字重（合成粗体）；保留影院双栏、首页/播放页歌词行距、长标题两行、5dp 进度条、弹簧滚动和低版本软件模糊兜底。"
 }
