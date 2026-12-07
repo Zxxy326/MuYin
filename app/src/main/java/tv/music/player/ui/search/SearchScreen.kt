@@ -122,6 +122,8 @@ fun SearchScreen(
     var page by rememberSaveable { mutableIntStateOf(0) }
     var isEnd by rememberSaveable { mutableStateOf(true) }
     var history by remember { mutableStateOf(searchHistory.load()) }
+    var clearArmed by remember { mutableStateOf(false) }
+    var deleteArmedTerm by remember { mutableStateOf<String?>(null) }
     var suggestions by remember { mutableStateOf<List<String>>(emptyList()) }
     val externalQuery by companionBridge.pendingQuery.collectAsStateWithLifecycle()
     val resultsState = rememberLazyListState()
@@ -271,6 +273,19 @@ fun SearchScreen(
         suggestions = onlineSearch.suggest(term)
     }
 
+    LaunchedEffect(clearArmed) {
+        if (clearArmed) {
+            delay(2_000L)
+            clearArmed = false
+        }
+    }
+    LaunchedEffect(deleteArmedTerm) {
+        if (deleteArmedTerm != null) {
+            delay(2_000L)
+            deleteArmedTerm = null
+        }
+    }
+
     val activeRoute = LocalActiveRoute.current
     val isActive = activeRoute == TvRoute.Search.route
     LaunchedEffect(isActive) {
@@ -306,7 +321,28 @@ fun SearchScreen(
                 } else {
                     val digit = digitForKey(event.key)
                     val unicode = event.nativeKeyEvent.unicodeChar
+                    val focusedKey = group.activeKey.orEmpty()
+                    val historyIndex = focusedKey.removePrefix("history:").toIntOrNull()
                     when {
+                        event.key == Key.Menu && results == null &&
+                            historyIndex != null && historyIndex in history.indices -> {
+                            val term = history[historyIndex]
+                            if (deleteArmedTerm == term) {
+                                val next = searchHistory.remove(term)
+                                history = next
+                                deleteArmedTerm = null
+                                clearArmed = false
+                                group.focus(
+                                    if (next.isEmpty()) "history:clear"
+                                    else "history:${historyIndex.coerceAtMost(next.lastIndex)}"
+                                )
+                                capsule.show("已删除搜索记录「$term」")
+                            } else {
+                                deleteArmedTerm = term
+                                capsule.show("再按一次 MENU 删除「$term」")
+                            }
+                            true
+                        }
                         event.key == Key.Menu -> {
                             if (results == null) {
                                 toggleInputMode()
@@ -430,15 +466,24 @@ fun SearchScreen(
                         HistoryWords(
                             group = group,
                             history = history,
+                            clearArmed = clearArmed,
                             onPick = {
+                                clearArmed = false
+                                deleteArmedTerm = null
                                 query = it
                                 resultsJson = null
                                 runSearch()
                             },
                             onClear = {
-                                searchHistory.clear()
-                                history = emptyList()
-                                capsule.show("已清除搜索历史")
+                                if (clearArmed) {
+                                    searchHistory.clear()
+                                    history = emptyList()
+                                    clearArmed = false
+                                    capsule.show("已清除搜索历史")
+                                } else {
+                                    clearArmed = true
+                                    capsule.show("再按一次「清除」确认删除全部搜索历史")
+                                }
                             },
                         )
                         Text(
@@ -613,6 +658,7 @@ private fun SuggestionWords(
 private fun HistoryWords(
     group: TvFocusGroup,
     history: List<String>,
+    clearArmed: Boolean,
     onPick: (String) -> Unit,
     onClear: () -> Unit,
 ) {
@@ -621,7 +667,7 @@ private fun HistoryWords(
             SearchSectionTitle("最近搜索", if (history.isNotEmpty()) "${history.size} 条" else null)
             Spacer(Modifier.weight(1f))
             ActionChip(
-                label = "清除",
+                label = if (clearArmed) "确认清除" else "清除",
                 group = group,
                 focusKey = "history:clear",
                 onClick = onClear,
@@ -634,14 +680,17 @@ private fun HistoryWords(
                 color = StageTextTertiary,
             )
         } else {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                history.take(4).forEachIndexed { index, word ->
-                    SearchChip(
-                        text = word,
-                        group = group,
-                        focusKey = "history:$index",
-                        onClick = { onPick(word) },
-                    )
+            history.take(12).chunked(4).forEachIndexed { rowIndex, row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEachIndexed { columnIndex, word ->
+                        val index = rowIndex * 4 + columnIndex
+                        SearchChip(
+                            text = word,
+                            group = group,
+                            focusKey = "history:$index",
+                            onClick = { onPick(word) },
+                        )
+                    }
                 }
             }
         }

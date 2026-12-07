@@ -492,24 +492,26 @@ private fun HeroDescription(
             Text(
                 currentLine.text,
                 style = TextStyle(
-                    fontFamily = TvFonts.family,
+                    fontFamily = TvFonts.lyricsFamily,
                     fontSize = 15.sp,
-                    lineHeight = 23.sp,
+                    lineHeight = 27.sp,
                     fontWeight = FontWeight.SemiBold,
                     shadow = TextShadow,
+                    platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = true),
                 ),
                 color = Color.White.copy(alpha = 0.94f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.height(3.dp))
+            Spacer(Modifier.height(6.dp))
             Text(
                 nextLine?.text.orEmpty(),
                 style = TextStyle(
-                    fontFamily = TvFonts.family,
+                    fontFamily = TvFonts.lyricsFamily,
                     fontSize = 13.sp,
-                    lineHeight = 20.sp,
+                    lineHeight = 23.sp,
                     shadow = TextShadow,
+                    platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = true),
                 ),
                 color = Color.White.copy(alpha = 0.4f),
                 maxLines = 1,

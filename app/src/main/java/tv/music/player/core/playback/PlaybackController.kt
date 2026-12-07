@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.net.Uri
+import android.util.Log
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -43,6 +44,8 @@ data class PlayerSnapshot(
     val positionMs: Long = 0L,
     val resolvedDurationMs: Long = 0L,
     val buffering: Boolean = false,
+    val shuffleEnabled: Boolean = false,
+    val repeatEnabled: Boolean = false,
 ) {
     val durationMs: Long get() = if (resolvedDurationMs > 0L) resolvedDurationMs else track.durationMs
     val progress: Float
@@ -165,6 +168,7 @@ class PlaybackController(
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                Log.w(TAG, "playback error code=${error.errorCode} name=${error.errorCodeName}")
                 resolveJob?.cancel()
                 val snapshot = _state.value
                 val track = snapshot.track
@@ -188,12 +192,12 @@ class PlaybackController(
                             }
                         }
                         _state.value = _state.value.copy(isPlaying = false, buffering = false)
-                        _errors.tryEmit("播放失败：${error.errorCodeName}")
+                        _errors.tryEmit(playbackErrorText(error))
                     }
                     return
                 }
                 _state.value = snapshot.copy(isPlaying = false, buffering = false)
-                _errors.tryEmit("播放失败：${error.errorCodeName}")
+                _errors.tryEmit(playbackErrorText(error))
             }
         })
         restoreSaved()
@@ -544,11 +548,30 @@ class PlaybackController(
         localPath(track)?.let { path -> runCatching { File(path) }.getOrNull() }
             ?.takeIf { it.isFile && it.length() > 0L }
 
+    fun toggleShuffle() {
+        _state.value = _state.value.copy(shuffleEnabled = !_state.value.shuffleEnabled)
+    }
+
+    fun toggleRepeat() {
+        _state.value = _state.value.copy(repeatEnabled = !_state.value.repeatEnabled)
+    }
+
     fun next() {
         val snapshot = _state.value
         if (snapshot.queue.isEmpty()) return
         val index = snapshot.queue.indexOfFirst { it.id == snapshot.track.id }
-        val nextIndex = if (index < 0) 0 else (index + 1) % snapshot.queue.size
+        val nextIndex = when {
+            snapshot.repeatEnabled && index >= 0 -> index
+            snapshot.shuffleEnabled && snapshot.queue.size > 1 -> {
+                var candidate: Int
+                do {
+                    candidate = kotlin.random.Random.nextInt(snapshot.queue.size)
+                } while (candidate == index)
+                candidate
+            }
+            index < 0 -> 0
+            else -> (index + 1) % snapshot.queue.size
+        }
         play(snapshot.queue[nextIndex], snapshot.queue)
     }
 
@@ -561,7 +584,17 @@ class PlaybackController(
         }
         if (snapshot.queue.isEmpty()) return
         val index = snapshot.queue.indexOfFirst { it.id == snapshot.track.id }
-        val prevIndex = if (index <= 0) snapshot.queue.lastIndex else index - 1
+        val prevIndex = when {
+            snapshot.shuffleEnabled && snapshot.queue.size > 1 -> {
+                var candidate: Int
+                do {
+                    candidate = kotlin.random.Random.nextInt(snapshot.queue.size)
+                } while (candidate == index)
+                candidate
+            }
+            index <= 0 -> snapshot.queue.lastIndex
+            else -> index - 1
+        }
         play(snapshot.queue[prevIndex], snapshot.queue)
     }
 
@@ -674,7 +707,34 @@ class PlaybackController(
         ticker = null
     }
 
+    private fun playbackErrorText(error: PlaybackException): String = when (error.errorCode) {
+        PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> "音频文件不存在或已被移除"
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+        PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE,
+        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> "网络连接失败，请检查网络后重试"
+        PlaybackException.ERROR_CODE_TIMEOUT,
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "连接超时，请稍后重试"
+        PlaybackException.ERROR_CODE_IO_NO_PERMISSION -> "没有读取该音频的权限"
+        PlaybackException.ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED -> "系统不允许使用明文网络连接"
+        PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+        PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE -> "音频读取失败"
+        PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+        PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
+        PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+        PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
+        PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+        PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED -> "音频格式不支持"
+        PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+        PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
+        PlaybackException.ERROR_CODE_DECODING_FAILED -> "音频解码失败"
+        PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
+        PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED -> "音频输出被占用或不可用"
+        in 6000..6099 -> "受版权保护，无法播放"
+        else -> "播放失败，请稍后重试"
+    }
+
     private companion object {
+        const val TAG = "TvMusicPlayback"
         const val HTTP_UA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
         const val MAX_AUTO_RETRIES = 2
     }

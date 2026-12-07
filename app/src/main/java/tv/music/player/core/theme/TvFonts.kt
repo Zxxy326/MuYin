@@ -27,6 +27,29 @@ object TvFonts {
         fangYuan(FontWeight.Bold, 700),
     )
 
+    val lyricsFamily = FontFamily(
+        Font(
+            R.font.pingfang_inter_vf,
+            weight = FontWeight.Normal,
+            variationSettings = FontVariation.Settings(FontVariation.weight(400)),
+        ),
+        Font(
+            R.font.pingfang_inter_vf,
+            weight = FontWeight.Medium,
+            variationSettings = FontVariation.Settings(FontVariation.weight(500)),
+        ),
+        Font(
+            R.font.pingfang_inter_vf,
+            weight = FontWeight.SemiBold,
+            variationSettings = FontVariation.Settings(FontVariation.weight(600)),
+        ),
+        Font(
+            R.font.pingfang_inter_vf,
+            weight = FontWeight.Bold,
+            variationSettings = FontVariation.Settings(FontVariation.weight(700)),
+        ),
+    )
+
     val typography: Typography = Typography().run {
         copy(
             displayLarge = displayLarge.copy(fontFamily = family),

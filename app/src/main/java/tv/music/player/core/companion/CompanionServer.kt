@@ -1,6 +1,7 @@
 package tv.music.player.core.companion
 
 import android.content.Context
+import android.media.AudioManager
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -44,6 +45,7 @@ class CompanionServer(
     private val bridge: CompanionBridge,
 ) {
     private val prefs = context.getSharedPreferences("companion_pairing", Context.MODE_PRIVATE)
+    private val audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val _code = MutableStateFlow(loadCode())
     val code: StateFlow<String> = _code.asStateFlow()
 
@@ -249,6 +251,8 @@ class CompanionServer(
             }
             "seekBy" -> mainScope.launch { playback.seekBy(value) }
             "seekTo" -> mainScope.launch { playback.seekTo(value) }
+            "volume" -> setVolumePercent(value)
+            "mute" -> toggleMute()
             else -> return respondJson(
                 socket,
                 400,
@@ -278,6 +282,8 @@ class CompanionServer(
             .put("buffering", snapshot.buffering)
             .put("positionMs", snapshot.positionMs)
             .put("durationMs", snapshot.durationMs)
+            .put("volume", volumePercent())
+            .put("muted", isMuted())
             .put("track", trackJson(snapshot.track))
         val queue = JSONArray()
         snapshot.queue.forEach { track ->
@@ -300,6 +306,30 @@ class CompanionServer(
             return a.onlineSource == b.onlineSource && a.onlineSongId == b.onlineSongId
         }
         return !a.isOnline && !b.isOnline && a.id == b.id
+    }
+
+    private fun volumePercent(): Int = runCatching {
+        val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        (audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / max).coerceIn(0, 100)
+    }.getOrDefault(0)
+
+    private fun isMuted(): Boolean = runCatching {
+        audioManager.isStreamMute(AudioManager.STREAM_MUSIC)
+    }.getOrDefault(false)
+
+    private fun setVolumePercent(percent: Long) {
+        runCatching {
+            val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            val target = (percent.coerceIn(0L, 100L) * max / 100L).toInt()
+            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+        }
+    }
+
+    private fun toggleMute() {
+        runCatching {
+            val flags = if (isMuted()) AudioManager.ADJUST_UNMUTE else AudioManager.ADJUST_MUTE
+            audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, flags, 0)
+        }
     }
 
     private fun parseQuery(query: String): Map<String, String> {

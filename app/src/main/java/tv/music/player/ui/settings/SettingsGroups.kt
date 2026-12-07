@@ -26,10 +26,10 @@ object SettingsGroups {
         SettingsGroupInfo(
             id = "appearance",
             title = "外观",
-            subtitle = "主题 · 动画 · 歌词样式",
-            description = "深色底 + 封面主色，焦点环、字号与安全区都按 3 米观看距离调过。歌词样式、翻译与偏移即时生效并持久化。",
+            subtitle = "主题 · 布局 · 歌词样式",
+            description = "深色底 + 封面主色，焦点环、字号与安全区都按 3 米观看距离调过。默认使用影院双栏播放页，全屏歌词仍可选；歌词翻译与偏移即时生效并持久化。",
             icon = Icons.Rounded.Palette,
-            highlights = listOf("主题色", "歌词样式", "歌词翻译", "歌词偏移"),
+            highlights = listOf("主题色", "播放页布局", "歌词样式", "歌词偏移"),
         ),
         SettingsGroupInfo(
             id = "playback",

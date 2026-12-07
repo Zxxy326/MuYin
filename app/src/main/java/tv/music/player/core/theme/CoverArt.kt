@@ -32,6 +32,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import tv.music.player.core.lyrics.EmbeddedTags
 import tv.music.player.core.playback.DemoTrack
+import java.io.File
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 class CoverArt(val image: ImageBitmap, val accent: Color)
@@ -39,7 +41,10 @@ class CoverArt(val image: ImageBitmap, val accent: Color)
 /** 封面缺失时由音源 JS pic 动作补全（对齐上游 v1.7.2）。 */
 val LocalTrackPicProvider = compositionLocalOf<(suspend (DemoTrack) -> String?)?> { null }
 
-private val coverCache = object : LruCache<String, CoverArt>(12) {}
+/** 低清或缺失封面时按歌名/歌手查找高清封面。 */
+val LocalTrackCoverFallback = compositionLocalOf<(suspend (DemoTrack, Int) -> String?)?> { null }
+
+private val coverCache = object : LruCache<String, CoverArt>(8) {}
 private val thumbCache = object : LruCache<String, CoverArt>(64) {}
 private val fallbackCoverArt: CoverArt by lazy { buildCoverArt() }
 
@@ -52,6 +57,8 @@ private val coverClient = OkHttpClient.Builder()
     .connectTimeout(8, TimeUnit.SECONDS)
     .readTimeout(12, TimeUnit.SECONDS)
     .build()
+
+private const val MAX_COVER_BYTES = 12 * 1024 * 1024
 
 @Composable
 fun rememberCoverArt(
@@ -91,22 +98,94 @@ fun rememberTrackCoverArt(
     maxSize: Int = 960,
     needAccent: Boolean = true,
 ): CoverArt {
-    val provider = LocalTrackPicProvider.current
+    val picProvider = LocalTrackPicProvider.current
+    val fallbackProvider = LocalTrackCoverFallback.current
+    val context = LocalContext.current.applicationContext
+    val cache = cacheFor(maxSize)
     var url by remember(track.id, track.artworkUrl) { mutableStateOf(track.artworkUrl) }
+    var art by remember(track.id, track.artworkUrl, maxSize, needAccent) {
+        mutableStateOf(
+            url.takeIf { it.isNotBlank() }?.let { cache.get(cacheKey(it, maxSize, needAccent)) }
+                ?: fallbackCoverArt
+        )
+    }
     LaunchedEffect(track.id, track.artworkUrl) {
-        if (url.isBlank() && provider != null) {
-            val pic = withContext(Dispatchers.IO) { runCatching { provider.invoke(track) }.getOrNull() }
+        if (url.isBlank() && picProvider != null) {
+            val pic = withContext(Dispatchers.IO) { runCatching { picProvider.invoke(track) }.getOrNull() }
             if (!pic.isNullOrBlank()) url = pic
         }
     }
-    return rememberCoverArt(url, maxSize, needAccent)
+    LaunchedEffect(url, maxSize, needAccent, fallbackProvider) {
+        val target = url.trim()
+        val minWidth = minimumCoverWidth(maxSize)
+        val primary = if (target.isBlank()) null else loadCachedCover(context, target, maxSize, needAccent)
+        primary?.let { art = it }
+        if (maxSize < FALLBACK_MIN_SIZE || fallbackProvider == null) {
+            if (primary == null) art = fallbackCoverArt
+            return@LaunchedEffect
+        }
+        if (primary != null && primary.isSharpEnough(minWidth)) return@LaunchedEffect
+        val fallbackUrl = withContext(Dispatchers.IO) {
+            runCatching { fallbackProvider.invoke(track, minWidth) }.getOrNull()
+        }?.trim().orEmpty()
+        if (fallbackUrl.isBlank() || fallbackUrl == target) {
+            if (primary == null) art = fallbackCoverArt
+            return@LaunchedEffect
+        }
+        val fallback = loadCachedCover(context, fallbackUrl, maxSize, needAccent)
+        if (fallback != null && (primary == null || fallback.isLargerThan(primary))) {
+            art = fallback
+        } else if (primary == null) {
+            art = fallbackCoverArt
+        }
+    }
+    return art
+}
+
+private const val FALLBACK_MIN_SIZE = 480
+
+private fun minimumCoverWidth(maxSize: Int): Int = when {
+    maxSize >= 1280 -> 800
+    maxSize >= 960 -> 600
+    maxSize >= 480 -> 400
+    else -> 0
+}
+
+private fun CoverArt.isSharpEnough(minWidth: Int): Boolean =
+    minWidth <= 0 || maxOf(image.width, image.height) >= minWidth
+
+private fun CoverArt.isLargerThan(other: CoverArt): Boolean =
+    maxOf(image.width, image.height) > maxOf(other.image.width, other.image.height)
+
+private suspend fun loadCachedCover(
+    context: Context,
+    url: String,
+    maxSize: Int,
+    needAccent: Boolean,
+): CoverArt? {
+    val key = cacheKey(url, maxSize, needAccent)
+    cacheFor(maxSize).get(key)?.let { return it }
+    val loaded = withContext(Dispatchers.IO) { loadCover(context, url, maxSize, needAccent) } ?: return null
+    cacheFor(maxSize).put(key, loaded)
+    return loaded
+}
+
+suspend fun prefetchCover(context: Context, url: String?, maxSize: Int = 1280) {
+    val target = url?.trim().orEmpty()
+    if (target.isBlank()) return
+    val key = cacheKey(target, maxSize, true)
+    if (cacheFor(maxSize).get(key) != null) return
+    withContext(Dispatchers.IO) {
+        if (cacheFor(maxSize).get(key) != null) return@withContext
+        loadCover(context, target, maxSize, true)?.let { cacheFor(maxSize).put(key, it) }
+    }
 }
 
 private fun loadCover(context: Context, url: String, maxSize: Int, needAccent: Boolean): CoverArt? = runCatching {
     val decoded = if (url.startsWith("content://") || url.startsWith("file://")) {
         decodeLocal(context, url)
     } else {
-        decodeHttp(url)
+        decodeHttp(context, url, maxSize)
     } ?: return null
     val bitmap = if (decoded.width > maxSize || decoded.height > maxSize) {
         val ratio = maxSize.toFloat() / maxOf(decoded.width, decoded.height)
@@ -133,9 +212,14 @@ private fun loadCover(context: Context, url: String, maxSize: Int, needAccent: B
     CoverArt(bitmap.asImageBitmap(), accent)
 }.getOrNull()
 
-private fun decodeHttp(url: String): Bitmap? {
-    for (candidate in coverMirrors(url)) {
-        val bitmap = runCatching {
+private fun decodeHttp(context: Context, url: String, maxSize: Int): Bitmap? {
+    for (candidate in coverMirrors(url, maxSize)) {
+        CoverDiskCache.read(context, candidate)?.let { bytes ->
+            val bitmap = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
+            if (bitmap != null) return bitmap
+            CoverDiskCache.remove(context, candidate)
+        }
+        val downloaded = runCatching {
             val request = Request.Builder()
                 .url(candidate)
                 .header("User-Agent", "TVMusic/1.0")
@@ -143,16 +227,18 @@ private fun decodeHttp(url: String): Bitmap? {
             coverClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@use null
                 val bytes = response.body.bytes()
-                if (bytes.size < 256 || bytes.size > 12 * 1024 * 1024) return@use null
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                if (bytes.size < 256 || bytes.size > MAX_COVER_BYTES) return@use null
+                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@use null
+                bytes to bitmap
             }
-        }.getOrNull()
-        if (bitmap != null) return bitmap
+        }.getOrNull() ?: continue
+        CoverDiskCache.write(context, candidate, downloaded.first)
+        return downloaded.second
     }
     return null
 }
 
-private fun coverMirrors(raw: String): List<String> {
+private fun coverMirrors(raw: String, maxSize: Int): List<String> {
     val url = raw.trim()
     if (url.isBlank()) return emptyList()
     val https = if (url.startsWith("http://")) {
@@ -160,11 +246,99 @@ private fun coverMirrors(raw: String): List<String> {
     } else {
         url
     }
-    val mirrors = linkedSetOf(https)
-    if (https.contains("y.gtimg.cn/")) {
-        mirrors += https.replace("y.gtimg.cn", "y.qq.com")
+    val mirrors = linkedSetOf<String>()
+    when {
+        https.contains("y.gtimg.cn/") || https.contains("y.qq.com/") -> {
+            val sizes = when {
+                maxSize >= 1280 -> listOf(1500, 1200, 800, 500)
+                maxSize >= 480 -> listOf(1200, 800, 500)
+                else -> emptyList()
+            }
+            val base = https.replace("y.qq.com", "y.gtimg.cn")
+            for (size in sizes) {
+                mirrors += base.replace(Regex("R\\d+x\\d+"), "R${size}x${size}")
+            }
+            mirrors += https
+            mirrors += https.replace("y.gtimg.cn", "y.qq.com")
+        }
+        https.contains("music.126.net/") -> {
+            val base = https.substringBefore('?')
+            if (maxSize >= 480) {
+                mirrors += "$base?param=1300y1300"
+                mirrors += "$base?param=1024y1024"
+                mirrors += "$base?param=800y800"
+            } else {
+                mirrors += "$base?param=320y320"
+            }
+            mirrors += https
+        }
+        https.contains("coverartarchive.org/") -> {
+            mirrors += https
+            if (https.contains("/front-1200")) {
+                mirrors += https.replace("/front-1200", "/front-500")
+                mirrors += https.replace("/front-1200", "/front")
+            }
+        }
+        else -> mirrors += https
     }
     return mirrors.toList()
+}
+
+private object CoverDiskCache {
+    private const val MAX_ENTRY_BYTES = 6 * 1024 * 1024
+    private const val MAX_TOTAL_BYTES = 48L * 1024 * 1024
+    private val lock = Any()
+
+    private fun dir(context: Context): File =
+        File(context.filesDir, "cover_cache").also { it.mkdirs() }
+
+    private fun file(context: Context, url: String): File =
+        File(dir(context), sha256(url) + ".img")
+
+    fun read(context: Context, url: String): ByteArray? = runCatching {
+        synchronized(lock) {
+            val file = file(context, url)
+            if (!file.isFile || file.length() !in 1..MAX_ENTRY_BYTES.toLong()) return null
+            file.readBytes()
+        }
+    }.getOrNull()
+
+    fun write(context: Context, url: String, bytes: ByteArray) {
+        if (bytes.size > MAX_ENTRY_BYTES) return
+        runCatching {
+            synchronized(lock) {
+                val file = file(context, url)
+                if (file.isFile && file.length() == bytes.size.toLong()) return
+                val temp = File(file.parentFile, file.name + ".tmp")
+                temp.writeBytes(bytes)
+                if (!temp.renameTo(file)) {
+                    temp.copyTo(file, overwrite = true)
+                    temp.delete()
+                }
+                prune(context)
+            }
+        }
+    }
+
+    fun remove(context: Context, url: String) {
+        runCatching { synchronized(lock) { file(context, url).delete() } }
+    }
+
+    private fun prune(context: Context) {
+        val files = dir(context).listFiles()?.filter { it.isFile } ?: return
+        var total = files.sumOf { it.length() }
+        if (total <= MAX_TOTAL_BYTES) return
+        files.sortedBy { it.lastModified() }.forEach { file ->
+            if (total <= MAX_TOTAL_BYTES * 3 / 4) return
+            val size = file.length()
+            if (file.delete()) total -= size
+        }
+    }
+
+    private fun sha256(value: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray())
+        return digest.joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+    }
 }
 
 private fun decodeLocal(context: Context, url: String): Bitmap? {

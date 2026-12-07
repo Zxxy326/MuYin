@@ -376,7 +376,8 @@ class LxJsEngine(
         val targets = sourceIndex[source] ?: return LxSearchResult(list = emptyList(), isEnd = true, total = 0)
         for (fileName in targets) {
             val inst = instances[fileName] ?: continue
-            val raw = withContext(qjsDispatcher) { callJs(inst, "musicSearch", source, info, timeoutMs = 30000) }
+            if (inst.sources[source]?.actions?.contains("musicSearch") != true) continue
+            val raw = withContext(qjsDispatcher) { callJs(inst, "musicSearch", source, info, timeoutMs = MUSIC_SEARCH_TIMEOUT_MS) }
             val result = parseSearchResult(raw)
             if (result.list.isNotEmpty()) return result
         }
@@ -1074,10 +1075,11 @@ class LxJsEngine(
 
     companion object {
         private const val TAG = "LxJsEngine"
-        private const val MUSIC_URL_TIMEOUT_MS = 20_000L
-        private const val TOTAL_RESOLVE_TIMEOUT_MS = 22_000L
+        private const val MUSIC_SEARCH_TIMEOUT_MS = 10_000L
+        private const val MUSIC_URL_TIMEOUT_MS = 8_000L
+        private const val TOTAL_RESOLVE_TIMEOUT_MS = 10_000L
         private const val LYRIC_TIMEOUT_MS = 5_000L
-        private const val SCRIPT_COOLDOWN_MS = 90_000L
+        private const val SCRIPT_COOLDOWN_MS = 60_000L
     }
 
     // ── shim：对齐 lx-music-mobile 的 user-api-preload.js ─────────────────

@@ -53,7 +53,7 @@ fun StageBackdrop(
                 label = "stage-backdrop",
             ) { item ->
                 Image(
-                    bitmap = rememberTrackCoverArt(item).image,
+                    bitmap = rememberTrackCoverArt(item, maxSize = 1280).image,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),

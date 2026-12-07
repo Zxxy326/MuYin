@@ -1,5 +1,8 @@
 package tv.music.player.ui
 
+import android.os.SystemClock
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -35,10 +38,12 @@ import tv.music.player.core.companion.CompanionEvent
 import tv.music.player.core.focus.TvFocusRegistry
 import tv.music.player.core.scale.TvScaleProvider
 import tv.music.player.core.settings.AppSettings
+import tv.music.player.core.theme.LocalTrackCoverFallback
 import tv.music.player.core.theme.LocalTrackPicProvider
 import tv.music.player.core.theme.TvColors
 import tv.music.player.core.theme.TvTheme
 import tv.music.player.core.theme.accentFor
+import tv.music.player.core.theme.prefetchCover
 import tv.music.player.core.theme.rememberCoverArt
 import tv.music.player.ui.components.CapsuleHost
 import tv.music.player.ui.components.LocalCapsuleHost
@@ -54,7 +59,10 @@ fun TvMusicApp() {
     val container = (context.applicationContext as TvMusicApplication).container
     val settings by container.settings.settings.collectAsStateWithLifecycle(initialValue = AppSettings())
     val playbackState by container.playback.state.collectAsStateWithLifecycle()
-    val coverArt = rememberCoverArt(playbackState.track.artworkUrl)
+    val coverArt = rememberCoverArt(playbackState.track.artworkUrl, maxSize = 128)
+    LaunchedEffect(playbackState.track.artworkUrl) {
+        prefetchCover(context.applicationContext, playbackState.track.artworkUrl, 1280)
+    }
     val accent by animateColorAsState(
         targetValue = accentFor(settings.accentMode, coverArt.accent),
         animationSpec = tween(if (settings.animationsEnabled) 420 else 0),
@@ -91,6 +99,18 @@ fun TvMusicApp() {
     }
     val backStackEntry by navController.currentBackStackEntryAsState()
     val route = backStackEntry?.destination?.route
+    val activity = context as? MainActivity
+    var lastBackPressAt by remember { mutableStateOf(0L) }
+
+    BackHandler(enabled = route == TvRoute.Home.route) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastBackPressAt <= EXIT_CONFIRM_WINDOW_MS) {
+            activity?.finish()
+        } else {
+            lastBackPressAt = now
+            Toast.makeText(context, "再按一次返回键退出软件", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     TvScaleProvider {
         TvTheme(accent = accent, animationsEnabled = settings.animationsEnabled) {
@@ -98,6 +118,7 @@ fun TvMusicApp() {
                 LocalCapsuleHost provides capsuleHost,
                 LocalActiveRoute provides route,
                 LocalTrackPicProvider provides container::resolveCover,
+                LocalTrackCoverFallback provides container::resolveFallbackCover,
             ) {
                 Box(Modifier.fillMaxSize().background(TvColors.Background)) {
                     TvNavHost(
@@ -134,7 +155,6 @@ fun TvMusicApp() {
         }
     }
 
-    val activity = context as? MainActivity
     DisposableEffect(navController, activity) {
         activity?.onBackLongPress = {
             navController.popBackStack(TvRoute.Home.route, inclusive = false)
@@ -144,3 +164,5 @@ fun TvMusicApp() {
         }
     }
 }
+
+private const val EXIT_CONFIRM_WINDOW_MS = 2_000L

@@ -1,11 +1,15 @@
 package tv.music.player.ui.player
 
+import android.graphics.Bitmap as AndroidBitmap
+import android.graphics.Color as AndroidColor
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -31,6 +35,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -56,10 +61,14 @@ import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Forward10
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.runtime.Composable
@@ -69,6 +78,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -80,14 +90,20 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Canvas as ComposeCanvas
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -100,7 +116,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
@@ -108,13 +128,17 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import tv.music.player.core.download.DownloadEntry
 import tv.music.player.core.download.DownloadStatus
 import tv.music.player.core.download.DownloadStore
@@ -196,12 +220,14 @@ fun PlayerScreen(
     var lyricsAttempt by remember(snapshot.track.id) { mutableIntStateOf(0) }
     var lyricsMatchVisible by remember { mutableStateOf(false) }
     var sourcePanelVisible by remember { mutableStateOf(false) }
+    var advancedPanelVisible by remember { mutableStateOf(false) }
     var lyricCandidates by remember { mutableStateOf<List<LyricCandidate>>(emptyList()) }
     var lyricMatchIndex by remember { mutableIntStateOf(0) }
     var lyricMatchLoading by remember { mutableStateOf(false) }
     var lyricMatchError by remember { mutableStateOf<String?>(null) }
 
     val style = settings.lyricStyle
+    val splitLayout = settings.playerLayout == PlayerLayout.SPLIT
     val lyricsKey = listOf(
         snapshot.track.id,
         snapshot.track.onlineSource,
@@ -239,7 +265,16 @@ fun PlayerScreen(
     }
 
     val windowFocused = LocalWindowInfo.current.isWindowFocused
-    LaunchedEffect(controlsVisible, queueVisible, lyricsPanelVisible, lyricsMatchVisible, sourcePanelVisible, windowFocused) {
+    LaunchedEffect(
+        controlsVisible,
+        queueVisible,
+        lyricsPanelVisible,
+        lyricsMatchVisible,
+        sourcePanelVisible,
+        advancedPanelVisible,
+        windowFocused,
+        splitLayout,
+    ) {
         if (!windowFocused) return@LaunchedEffect
         when {
             lyricsMatchVisible -> return@LaunchedEffect
@@ -252,6 +287,14 @@ fun PlayerScreen(
                 delay(90)
                 val key = snapshot.queue.firstOrNull()?.let { "queue:${it.id}" } ?: "queue:close"
                 group.focusWhenReady(key, timeoutMs = 1_200L)
+            }
+            advancedPanelVisible -> {
+                delay(60)
+                group.focusWhenReady("controls:queue", timeoutMs = 1_200L)
+            }
+            splitLayout -> {
+                delay(60)
+                group.focusWhenReady("main:play", timeoutMs = 1_200L)
             }
             controlsVisible -> {
                 delay(60)
@@ -276,7 +319,11 @@ fun PlayerScreen(
     BackHandler(enabled = sourcePanelVisible) { sourcePanelVisible = false }
     BackHandler(enabled = queueVisible) { queueVisible = false }
     BackHandler(enabled = lyricsPanelVisible) { lyricsPanelVisible = false }
-    BackHandler(enabled = !queueVisible && !lyricsPanelVisible) { onBack() }
+    BackHandler(enabled = advancedPanelVisible) { advancedPanelVisible = false }
+    BackHandler(
+        enabled = !queueVisible && !lyricsPanelVisible && !advancedPanelVisible &&
+            !lyricsMatchVisible && !sourcePanelVisible,
+    ) { onBack() }
 
     fun saveSetting(message: String, block: suspend () -> Unit) {
         scope.launch {
@@ -477,7 +524,14 @@ fun PlayerScreen(
                     }
                 } else if (queueVisible) {
                     false
-                } else if (controlsVisible) {
+                } else if (advancedPanelVisible) {
+                    if (event.type == KeyEventType.KeyDown && event.key == Key.Menu) {
+                        advancedPanelVisible = false
+                        true
+                    } else {
+                        false
+                    }
+                } else if (!splitLayout && controlsVisible) {
                     if (event.type != KeyEventType.KeyDown) {
                         false
                     } else {
@@ -499,6 +553,13 @@ fun PlayerScreen(
                             }
                             else -> false
                         }
+                    }
+                } else if (splitLayout) {
+                    if (event.type == KeyEventType.KeyDown && event.key == Key.Menu) {
+                        openLyricsPanel()
+                        true
+                    } else {
+                        false
                     }
                 } else {
                     when {
@@ -554,21 +615,37 @@ fun PlayerScreen(
             accent = accent,
         )
 
-        TvSafeArea(fullBleed = true) {
-            Box(Modifier.fillMaxSize()) {
-                LyricsView(
-                    snapshot = snapshot,
-                    state = lyricsState,
-                    settings = settings,
-                    style = style,
-                    coverImage = cover,
-                    renderPositionMs = lyricPositionMs,
-                )
+        if (splitLayout) {
+            SplitPlayerLayout(
+                snapshot = snapshot,
+                state = lyricsState,
+                settings = settings,
+                coverImage = cover,
+                renderPositionMs = lyricPositionMs,
+                favorite = isFavorite,
+                group = group,
+                playback = playback,
+                onToggleFavorite = ::toggleFavorite,
+                onOpenQueue = { queueVisible = true },
+                onOpenAdvanced = { advancedPanelVisible = true },
+            )
+        } else {
+            TvSafeArea(fullBleed = true) {
+                Box(Modifier.fillMaxSize()) {
+                    LyricsView(
+                        snapshot = snapshot,
+                        state = lyricsState,
+                        settings = settings,
+                        style = style,
+                        coverImage = cover,
+                        renderPositionMs = lyricPositionMs,
+                    )
+                }
             }
         }
 
         AnimatedVisibility(
-            visible = chromeVisible,
+            visible = !splitLayout && chromeVisible,
             modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(),
             enter = fadeIn(tween(220)) + slideInVertically(tween(220)) { -it / 4 },
             exit = fadeOut(tween(200)) + slideOutVertically(tween(200)) { -it / 4 },
@@ -594,7 +671,7 @@ fun PlayerScreen(
         }
 
         AnimatedVisibility(
-            visible = chromeVisible && !controlsVisible && !queueVisible &&
+            visible = !splitLayout && chromeVisible && !controlsVisible && !queueVisible &&
                 !lyricsPanelVisible && !lyricsMatchVisible && !sourcePanelVisible,
             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
             enter = fadeIn(tween(200)),
@@ -625,7 +702,7 @@ fun PlayerScreen(
         }
 
         AnimatedVisibility(
-            visible = controlsVisible,
+            visible = advancedPanelVisible || (!splitLayout && controlsVisible),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(horizontal = 48.dp, vertical = 20.dp),
@@ -641,8 +718,14 @@ fun PlayerScreen(
                 playback = playback,
                 onToggleFavorite = ::toggleFavorite,
                 onDownload = ::handleDownload,
-                onOpenQueue = { queueVisible = true },
-                onOpenSource = { openSourcePanel() },
+                onOpenQueue = {
+                    advancedPanelVisible = false
+                    queueVisible = true
+                },
+                onOpenSource = {
+                    advancedPanelVisible = false
+                    openSourcePanel()
+                },
             )
         }
 
@@ -716,6 +799,574 @@ fun PlayerScreen(
             )
         }
     }
+}
+
+@Composable
+private fun SplitPlayerLayout(
+    snapshot: PlayerSnapshot,
+    state: LyricsState,
+    settings: AppSettings,
+    coverImage: tv.music.player.core.theme.CoverArt,
+    renderPositionMs: Long,
+    favorite: Boolean,
+    group: TvFocusGroup,
+    playback: PlaybackController,
+    onToggleFavorite: () -> Unit,
+    onOpenQueue: () -> Unit,
+    onOpenAdvanced: () -> Unit,
+) {
+    val accent = LocalTvAccent.current
+    Row(
+        Modifier.fillMaxSize().padding(start = 104.dp, end = 52.dp, top = 16.dp, bottom = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(64.dp),
+    ) {
+        Column(
+            Modifier.width(280.dp).fillMaxHeight(),
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .shadow(22.dp, RoundedCornerShape(8.dp), ambientColor = accent, spotColor = accent)
+                    .clip(RoundedCornerShape(8.dp)),
+            ) {
+                Image(
+                    bitmap = coverImage.image,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            Spacer(Modifier.height(24.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = snapshot.track.title,
+                        style = TextStyle(
+                            fontFamily = TvFonts.lyricsFamily,
+                            fontSize = 15.sp,
+                            lineHeight = 19.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        color = Color.White,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = snapshot.track.artist,
+                        style = TextStyle(fontFamily = TvFonts.lyricsFamily, fontSize = 11.sp),
+                        color = Color.White.copy(alpha = 0.48f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SplitMetaButton(
+                        icon = Icons.Rounded.QueueMusic,
+                        contentDescription = "播放队列",
+                        focusKey = "main:queue",
+                        group = group,
+                        onClick = onOpenQueue,
+                    )
+                    SplitMetaButton(
+                        icon = if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        contentDescription = if (favorite) "取消收藏" else "收藏",
+                        focusKey = "main:fav",
+                        group = group,
+                        onClick = onToggleFavorite,
+                        active = favorite,
+                        activeColor = Color(0xFFFF334E),
+                    )
+                    SplitMetaButton(
+                        icon = Icons.Rounded.MoreHoriz,
+                        contentDescription = "更多",
+                        focusKey = "main:more",
+                        group = group,
+                        onClick = onOpenAdvanced,
+                    )
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+            SplitProgressBar(snapshot.progress)
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = formatDuration(snapshot.positionMs),
+                    style = TextStyle(fontFamily = TvFonts.family, fontSize = 9.5.sp),
+                    color = Color.White.copy(alpha = 0.42f),
+                )
+                Spacer(Modifier.weight(1f))
+                SplitQualityPill(settings.quality.label)
+                Spacer(Modifier.weight(1f))
+                Text(
+                    text = "-${formatDuration((snapshot.durationMs - snapshot.positionMs).coerceAtLeast(0L))}",
+                    style = TextStyle(fontFamily = TvFonts.family, fontSize = 9.5.sp),
+                    color = Color.White.copy(alpha = 0.42f),
+                )
+            }
+            Spacer(Modifier.height(22.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SplitTransportButton(
+                    icon = Icons.Rounded.Shuffle,
+                    contentDescription = "随机播放",
+                    focusKey = "main:shuffle",
+                    group = group,
+                    onClick = playback::toggleShuffle,
+                    active = snapshot.shuffleEnabled,
+                )
+                SplitTransportButton(
+                    icon = Icons.Rounded.SkipPrevious,
+                    contentDescription = "上一首",
+                    focusKey = "main:prev",
+                    group = group,
+                    onClick = playback::previous,
+                )
+                SplitTransportButton(
+                    icon = if (snapshot.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = if (snapshot.isPlaying) "暂停" else "播放",
+                    focusKey = "main:play",
+                    group = group,
+                    onClick = playback::toggle,
+                    primary = true,
+                )
+                SplitTransportButton(
+                    icon = Icons.Rounded.SkipNext,
+                    contentDescription = "下一首",
+                    focusKey = "main:next",
+                    group = group,
+                    onClick = playback::next,
+                )
+                SplitTransportButton(
+                    icon = if (snapshot.repeatEnabled) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                    contentDescription = if (snapshot.repeatEnabled) "单曲循环" else "顺序播放",
+                    focusKey = "main:repeat",
+                    group = group,
+                    onClick = playback::toggleRepeat,
+                    active = snapshot.repeatEnabled,
+                )
+            }
+        }
+
+        Box(Modifier.weight(1f).fillMaxHeight()) {
+            SplitLyricsPanel(
+                state = state,
+                settings = settings,
+                positionMs = renderPositionMs,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SplitMetaButton(
+    icon: ImageVector,
+    contentDescription: String,
+    focusKey: String,
+    group: TvFocusGroup,
+    onClick: () -> Unit,
+    active: Boolean = false,
+    activeColor: Color = Color.White,
+) {
+    TvSurface(
+        modifier = Modifier.size(28.dp),
+        shape = CircleShape,
+        baseColor = Color.Transparent,
+        focusedScale = 1.12f,
+        glowSize = 8.dp,
+        group = group,
+        focusKey = focusKey,
+        onClick = onClick,
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            TvIcon(
+                icon = icon,
+                modifier = Modifier.size(16.dp),
+                tint = if (active) activeColor else Color.White.copy(alpha = 0.62f),
+                contentDescription = contentDescription,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SplitTransportButton(
+    icon: ImageVector,
+    contentDescription: String,
+    focusKey: String,
+    group: TvFocusGroup,
+    onClick: () -> Unit,
+    primary: Boolean = false,
+    active: Boolean = false,
+) {
+    val accent = LocalTvAccent.current
+    TvSurface(
+        modifier = Modifier.size(if (primary) 52.dp else 36.dp),
+        shape = CircleShape,
+        baseColor = if (primary) Color.White.copy(alpha = 0.94f) else Color.Transparent,
+        focusedScale = 1.12f,
+        glowSize = if (primary) 14.dp else 8.dp,
+        focusedBorderColor = if (primary) Color.White.copy(alpha = 0.9f) else null,
+        focusedGlowColor = if (primary) Color.White.copy(alpha = 0.35f) else null,
+        group = group,
+        focusKey = focusKey,
+        onClick = onClick,
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            TvIcon(
+                icon = icon,
+                modifier = Modifier.size(if (primary) 23.dp else 18.dp),
+                tint = when {
+                    primary -> Color(0xFF17191E)
+                    active -> accent
+                    else -> Color.White.copy(alpha = 0.8f)
+                },
+                contentDescription = contentDescription,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SplitProgressBar(progress: Float) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(5.dp)
+            .clip(RoundedCornerShape(50))
+            .background(Color.White.copy(alpha = 0.17f)),
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth(progress.coerceIn(0f, 1f))
+                .fillMaxHeight()
+                .background(Color.White.copy(alpha = 0.92f), RoundedCornerShape(50)),
+        )
+    }
+}
+
+@Composable
+private fun SplitQualityPill(label: String) {
+    Box(
+        Modifier
+            .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(50))
+            .background(Color.White.copy(alpha = 0.055f), RoundedCornerShape(50))
+            .padding(horizontal = 7.dp, vertical = 2.dp),
+    ) {
+        Text(
+            text = label,
+            style = TextStyle(fontFamily = TvFonts.family, fontSize = 8.5.sp),
+            color = Color.White.copy(alpha = 0.52f),
+        )
+    }
+}
+
+@Composable
+private fun SplitLyricsPanel(
+    state: LyricsState,
+    settings: AppSettings,
+    positionMs: Long,
+) {
+    when (state) {
+        LyricsState.Loading -> SplitLyricsMessage("正在获取歌词…")
+        is LyricsState.Failed -> SplitLyricsMessage("歌词获取失败", state.message, accent = true)
+        is LyricsState.Unavailable -> SplitLyricsMessage(state.message)
+        is LyricsState.Ready -> SplitLyrics(
+            lyrics = state.lyrics,
+            positionMs = positionMs,
+            settings = settings,
+        )
+    }
+}
+
+@Composable
+private fun SplitLyricsMessage(
+    title: String,
+    subtitle: String? = null,
+    accent: Boolean = false,
+) {
+    Column(
+        Modifier.fillMaxSize().padding(start = 16.dp, top = 190.dp),
+    ) {
+        Text(
+            text = title,
+            style = TextStyle(fontFamily = TvFonts.family, fontSize = 20.sp, fontWeight = FontWeight.SemiBold),
+            color = if (accent) LocalTvAccent.current else Color.White.copy(alpha = 0.92f),
+        )
+        if (!subtitle.isNullOrBlank()) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = subtitle,
+                style = TextStyle(fontFamily = TvFonts.family, fontSize = 11.sp),
+                color = Color.White.copy(alpha = 0.38f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SplitLyrics(
+    lyrics: Lyrics,
+    positionMs: Long,
+    settings: AppSettings,
+) {
+    val scale = settings.lyricSize.scale
+    val currentIndex = lyrics.indexAt(positionMs, settings.lyricOffsetMs.toLong())
+    val scrollState = rememberScrollState()
+    var viewportPx by remember { mutableIntStateOf(0) }
+    val heights = remember(lyrics) { mutableStateMapOf<Int, Int>() }
+    var hasAlignedInitialLine by remember(lyrics) { mutableStateOf(false) }
+    val density = LocalDensity.current
+    val anchorSpacer = with(density) { (viewportPx * 0.40f).toDp() }
+
+    LaunchedEffect(
+        currentIndex,
+        heights.size,
+        heights[currentIndex],
+        viewportPx,
+        settings.showLyricTranslation,
+        scale,
+    ) {
+        if (currentIndex < 0 || viewportPx == 0) return@LaunchedEffect
+        val currentHeight = heights[currentIndex] ?: 0
+        if (currentHeight == 0) return@LaunchedEffect
+        var before = 0
+        for (index in 0 until currentIndex) before += heights[index] ?: 0
+        val target = (before + currentHeight / 2).coerceIn(0, scrollState.maxValue)
+        if (!hasAlignedInitialLine) {
+            scrollState.scrollTo(target)
+            hasAlignedInitialLine = true
+        } else {
+            // 参考 PixelPlay 的歌词吸附弹簧：低刚度 + 高阻尼，滚动有惯性但不过冲。
+            scrollState.animateScrollTo(
+                target,
+                animationSpec = spring(dampingRatio = 0.82f, stiffness = 142f),
+            )
+        }
+    }
+
+    Box(Modifier.fillMaxSize().onSizeChanged { viewportPx = it.height }.lyricEdgeFade()) {
+        Column(Modifier.fillMaxWidth().verticalScroll(scrollState)) {
+            if (viewportPx > 0) Spacer(Modifier.height(anchorSpacer))
+            lyrics.lines.forEachIndexed { index, line ->
+                SplitLyricRow(
+                    line = line,
+                    index = index,
+                    currentIndex = currentIndex,
+                    showTranslation = settings.showLyricTranslation,
+                    scale = scale,
+                    onMeasured = { heights[index] = it },
+                )
+            }
+            if (viewportPx > 0) {
+                Spacer(Modifier.height(with(density) { (viewportPx * 0.60f).toDp() }))
+            }
+        }
+    }
+}
+
+@Composable
+private fun SplitLyricRow(
+    line: LyricLine,
+    index: Int,
+    currentIndex: Int,
+    showTranslation: Boolean,
+    scale: Float,
+    onMeasured: (Int) -> Unit,
+) {
+    val active = index == currentIndex
+    val alpha by animateFloatAsState(
+        targetValue = if (active) 1f else 0.22f,
+        animationSpec = tween(260),
+        label = "split-lyric-alpha-$index",
+    )
+    val verticalPadding by animateDpAsState(
+        targetValue = if (active) 16.dp else 12.dp,
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = 142f),
+        label = "split-lyric-padding-$index",
+    )
+    val fontSize = (if (active) 42f else 38f) * scale
+    val textModifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .onSizeChanged { onMeasured(it.height) }
+            .padding(vertical = verticalPadding.coerceAtLeast(0.dp)),
+    ) {
+        SplitLyricText(
+            text = line.text,
+            style = TextStyle(
+                fontFamily = TvFonts.lyricsFamily,
+                fontSize = fontSize.sp,
+                lineHeight = (fontSize * 1.5f).sp,
+                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                platformStyle = PlatformTextStyle(includeFontPadding = true),
+            ),
+            color = Color.White.copy(alpha = alpha),
+            active = active,
+            modifier = textModifier,
+        )
+        val translation = line.translation
+        if (showTranslation && !translation.isNullOrBlank()) {
+            SplitLyricText(
+                text = translation,
+                style = TextStyle(
+                    fontFamily = TvFonts.lyricsFamily,
+                    fontSize = (fontSize * 0.58f).sp,
+                    lineHeight = (fontSize * 0.95f).sp,
+                    fontWeight = FontWeight.Medium,
+                    platformStyle = PlatformTextStyle(includeFontPadding = true),
+                ),
+                color = Color.White.copy(alpha = alpha * 0.62f),
+                active = active,
+                modifier = textModifier,
+            )
+        }
+    }
+}
+
+
+
+@Composable
+private fun SplitLyricText(
+    text: String,
+    style: TextStyle,
+    color: Color,
+    active: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    if (!active && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+        SoftwareBlurText(text = text, style = style, color = color, modifier = modifier)
+    } else {
+        Text(
+            text = text,
+            style = style,
+            color = color,
+            textAlign = TextAlign.Start,
+            softWrap = true,
+            overflow = TextOverflow.Visible,
+            modifier = if (active) modifier else modifier.blur(1.5.dp),
+        )
+    }
+}
+
+@Composable
+private fun SoftwareBlurText(
+    text: String,
+    style: TextStyle,
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    BoxWithConstraints(modifier) {
+        val density = LocalDensity.current
+        val layoutDirection = LocalLayoutDirection.current
+        val measurer = rememberTextMeasurer()
+        val widthPx = with(density) { maxWidth.toPx().toInt().coerceAtLeast(1) }
+        val layout = remember(text, style, widthPx) {
+            measurer.measure(
+                text = AnnotatedString(text),
+                style = style,
+                overflow = TextOverflow.Visible,
+                softWrap = true,
+                constraints = Constraints(maxWidth = widthPx),
+            )
+        }
+        val blurred by produceState<ImageBitmap?>(null, layout, color, density, layoutDirection) {
+            value = withContext(Dispatchers.Default) {
+                buildSoftwareBlurBitmap(layout, color, density, layoutDirection)
+            }
+        }
+        val bitmap = blurred
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap,
+                contentDescription = null,
+                contentScale = ContentScale.FillBounds,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(with(density) { layout.size.height.toDp() }),
+            )
+        } else {
+            Text(
+                text = text,
+                style = style,
+                color = color,
+                textAlign = TextAlign.Start,
+                softWrap = true,
+                overflow = TextOverflow.Visible,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+private fun buildSoftwareBlurBitmap(
+    layout: TextLayoutResult,
+    color: Color,
+    density: Density,
+    layoutDirection: LayoutDirection,
+): ImageBitmap? = runCatching {
+    val width = layout.size.width.coerceAtLeast(1)
+    val height = layout.size.height.coerceAtLeast(1)
+    val source = AndroidBitmap.createBitmap(width, height, AndroidBitmap.Config.ARGB_8888)
+    val canvas = ComposeCanvas(source.asImageBitmap())
+    CanvasDrawScope().draw(
+        density = density,
+        layoutDirection = layoutDirection,
+        canvas = canvas,
+        size = Size(width.toFloat(), height.toFloat()),
+    ) {
+        drawText(layout, color = color)
+    }
+
+    val factor = 3
+    val smallWidth = (width / factor).coerceAtLeast(1)
+    val smallHeight = (height / factor).coerceAtLeast(1)
+    val small = AndroidBitmap.createScaledBitmap(source, smallWidth, smallHeight, true)
+    val pixels = IntArray(smallWidth * smallHeight)
+    small.getPixels(pixels, 0, smallWidth, 0, 0, smallWidth, smallHeight)
+    val alpha = IntArray(pixels.size) { AndroidColor.alpha(pixels[it]) }
+    val blurredAlpha = boxBlurAlpha(alpha, smallWidth, smallHeight, radius = 0)
+    val colorArgb = color.toArgb()
+    for (index in pixels.indices) {
+        pixels[index] = (colorArgb and 0x00FFFFFF) or ((blurredAlpha[index].coerceIn(0, 255)) shl 24)
+    }
+    val blurredSmall = AndroidBitmap.createBitmap(smallWidth, smallHeight, AndroidBitmap.Config.ARGB_8888)
+    blurredSmall.setPixels(pixels, 0, smallWidth, 0, 0, smallWidth, smallHeight)
+    AndroidBitmap.createScaledBitmap(blurredSmall, width, height, true).asImageBitmap()
+}.getOrNull()
+
+private fun boxBlurAlpha(input: IntArray, width: Int, height: Int, radius: Int): IntArray {
+    val horizontal = IntArray(input.size)
+    val output = IntArray(input.size)
+    val diameter = radius * 2 + 1
+    for (y in 0 until height) {
+        var sum = 0
+        for (x in -radius..radius) sum += input[y * width + x.coerceIn(0, width - 1)]
+        for (x in 0 until width) {
+            horizontal[y * width + x] = sum / diameter
+            sum += input[y * width + (x + radius + 1).coerceIn(0, width - 1)] -
+                input[y * width + (x - radius).coerceIn(0, width - 1)]
+        }
+    }
+    for (x in 0 until width) {
+        var sum = 0
+        for (y in -radius..radius) sum += horizontal[y.coerceIn(0, height - 1) * width + x]
+        for (y in 0 until height) {
+            output[y * width + x] = sum / diameter
+            sum += horizontal[(y + radius + 1).coerceIn(0, height - 1) * width + x] -
+                horizontal[(y - radius).coerceIn(0, height - 1) * width + x]
+        }
+    }
+    return output
 }
 
 @Composable

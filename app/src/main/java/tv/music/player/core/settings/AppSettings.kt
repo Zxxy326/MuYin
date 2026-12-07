@@ -25,8 +25,8 @@ enum class LyricStyle(
 }
 
 enum class PlayerLayout(val label: String) {
-    CENTERED("布局 A · 全屏歌词"),
-    SPLIT("布局 B · 左封面右歌词"),
+    SPLIT("影院 · 左封面右歌词"),
+    CENTERED("全屏歌词"),
 }
 
 /** 正值表示歌词提前出现。 */
@@ -58,7 +58,7 @@ data class AppSettings(
     val lyricStyle: LyricStyle = LyricStyle.WAVE,
     val showLyricTranslation: Boolean = true,
     val lyricOffsetMs: Int = 0,
-    val playerLayout: PlayerLayout = PlayerLayout.CENTERED,
+    val playerLayout: PlayerLayout = PlayerLayout.SPLIT,
     val quality: AudioQuality = AudioQuality.HIGH,
     val gaplessPlayback: Boolean = true,
     val fadeInOut: Boolean = false,

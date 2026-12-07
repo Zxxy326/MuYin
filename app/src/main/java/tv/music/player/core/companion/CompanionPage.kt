@@ -37,6 +37,10 @@ header{display:flex;align-items:center;justify-content:space-between;margin:6px 
 #bar{position:absolute;left:0;top:0;bottom:0;width:0;background:#8f7bff;border-radius:5px}
 #seek{position:absolute;left:0;right:0;top:-8px;width:100%;height:21px;margin:0;opacity:.001}
 .times{display:flex;justify-content:space-between;font-size:11px;color:#7d869a;margin-top:7px}
+.volume{display:flex;align-items:center;gap:10px;margin-top:10px}
+.volume button{height:34px;width:38px;border-radius:12px;border:1px solid #2b3345;background:#171c28;color:#e9ecf4;font-size:15px}
+.volume input{flex:1;min-width:0;accent-color:#8f7bff}
+.volPct{width:38px;text-align:right;font-size:11px;color:#7d869a}
 .controls{display:flex;align-items:center;justify-content:space-between;gap:7px;margin-top:10px}
 .controls button{height:42px;min-width:42px;border-radius:50%;border:1px solid #2b3345;background:#171c28;color:#e9ecf4;font-size:17px}
 .controls button.primary{background:#8f7bff;border-color:#8f7bff;color:#0c0a18;font-size:21px}
@@ -99,6 +103,11 @@ footer{text-align:center;color:#586074;font-size:11px;line-height:1.7;margin-top
       <div id="artist" class="sub">—</div>
       <div class="progress"><div id="bar"></div><input id="seek" type="range" min="0" max="1000" value="0"></div>
       <div class="times"><span id="pos">0:00</span><span id="dur">0:00</span></div>
+      <div class="volume">
+        <button id="mute" aria-label="静音">🔊</button>
+        <input id="volume" type="range" min="0" max="100" value="100">
+        <span id="volPct" class="volPct">100%</span>
+      </div>
       <div class="controls">
         <button id="prev" aria-label="上一首">⏮</button>
         <button id="minus" aria-label="快退 10 秒">−10</button>
@@ -131,11 +140,15 @@ footer{text-align:center;color:#586074;font-size:11px;line-height:1.7;margin-top
   var durEl = document.getElementById('dur');
   var bar = document.getElementById('bar');
   var seek = document.getElementById('seek');
+  var volumeRange = document.getElementById('volume');
+  var volPct = document.getElementById('volPct');
+  var muteBtn = document.getElementById('mute');
   var playBtn = document.getElementById('play');
   var queueEl = document.getElementById('queue');
   var qcount = document.getElementById('qcount');
   var searchMsg = document.getElementById('searchMsg');
   var dragging = false;
+  var volumeDragging = false;
   var lastQueueKey = '';
 
   cover.addEventListener('error', function(){ cover.style.display = 'none'; });
@@ -201,6 +214,15 @@ footer{text-align:center;color:#586074;font-size:11px;line-height:1.7;margin-top
     control('seekTo', Math.round(seek.value / 1000 * (Number(seek.dataset.duration) || 0)));
     dragging = false;
   });
+  volumeRange.addEventListener('input', function(){
+    volumeDragging = true;
+    volPct.textContent = volumeRange.value + '%';
+  });
+  volumeRange.addEventListener('change', function(){
+    control('volume', Number(volumeRange.value));
+    volumeDragging = false;
+  });
+  muteBtn.addEventListener('click', function(){ control('mute'); });
 
   document.getElementById('searchForm').addEventListener('submit', function(e){
     e.preventDefault();
@@ -235,6 +257,11 @@ footer{text-align:center;color:#586074;font-size:11px;line-height:1.7;margin-top
     bar.style.width = (duration > 0 ? Math.min(100, position / duration * 100) : 0) + '%';
     seek.dataset.duration = String(duration);
     if(!dragging) seek.value = duration > 0 ? Math.round(position / duration * 1000) : 0;
+    var volume = Number(st.volume);
+    if(!isFinite(volume)) volume = 0;
+    volume = Math.max(0, Math.min(100, volume));
+    if(!volumeDragging){ volumeRange.value = volume; volPct.textContent = volume + '%'; }
+    muteBtn.textContent = st.muted ? '🔇' : '🔊';
     var queue = st.queue || [];
     qcount.textContent = queue.length + ' 首';
     var key = queue.map(function(t){ return (t.title || '') + '|' + (t.artist || '') + '|' + (t.current ? '1' : '0'); }).join(',');

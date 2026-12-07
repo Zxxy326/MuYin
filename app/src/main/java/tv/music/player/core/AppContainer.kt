@@ -160,6 +160,161 @@ class AppContainer(context: Context) {
     }
 
     private val coverLookupCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val coverFallbackPrefs = appContext.getSharedPreferences("cover_fallback", Context.MODE_PRIVATE)
+    private val coverFallbackCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val coverFallbackMisses = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val musicBrainzLock = Any()
+    private var lastMusicBrainzAt = 0L
+
+    /**
+     * 高清封面兜底：先按歌名/歌手在 QQ 找同名版本并重建 1200 封面，
+     * 再尝试 MusicBrainz / Cover Art Archive。只由 hero/播放页在低清时调用。
+     */
+    suspend fun resolveFallbackCover(track: DemoTrack, minWidth: Int): String? = withContext(Dispatchers.IO) {
+        val title = track.title.trim()
+        if (title.isBlank()) return@withContext null
+        val artist = track.artist.trim()
+        val key = "${normalizeQuery(title)}|${normalizeQuery(artist)}|${normalizeQuery(track.album)}"
+        coverFallbackCache[key]?.let { return@withContext it }
+        coverFallbackPrefs.getString(key, null)?.takeIf { it.isNotBlank() }?.let {
+            coverFallbackCache[key] = it
+            return@withContext it
+        }
+        val now = android.os.SystemClock.elapsedRealtime()
+        coverFallbackMisses[key]?.let { if (now - it < 15 * 60_000L) return@withContext null }
+
+        val found = runCatching { qqCoverFallback(track, title, artist) }.getOrNull()
+            ?: runCatching { neteaseCoverFallback(track, title, artist) }.getOrNull()
+            ?: runCatching { coverArtArchiveFallback(title, artist) }.getOrNull()
+        if (found.isNullOrBlank()) {
+            coverFallbackMisses[key] = now
+            return@withContext null
+        }
+        coverFallbackCache[key] = found
+        coverFallbackPrefs.edit().putString(key, found).apply()
+        found
+    }
+
+    private suspend fun qqCoverFallback(track: DemoTrack, title: String, artist: String): String? {
+        val keyword = listOf(title, artist).filter { it.isNotBlank() }.joinToString(" ")
+        val result = onlineSearch.search(keyword, 1, 5)
+        val wantedTitle = normalizeQuery(title)
+        val wantedArtist = normalizeQuery(artist)
+        val exact = result.list.filter {
+            normalizeQuery(it.title) == wantedTitle &&
+                (wantedArtist.isBlank() || normalizeQuery(it.artist).contains(wantedArtist) ||
+                    wantedArtist.contains(normalizeQuery(it.artist)))
+        }
+        val match = exact.firstOrNull {
+            track.durationMs <= 0L || it.durationMs <= 0L ||
+                kotlin.math.abs(it.durationMs - track.durationMs) <= 20_000L
+        } ?: exact.firstOrNull()
+            ?: result.list.firstOrNull {
+                normalizeQuery(it.title).contains(wantedTitle) || wantedTitle.contains(normalizeQuery(it.title))
+            }
+            ?: return null
+        return if (match.albumMid.isNotBlank() && match.albumMid != "空") {
+            "https://y.gtimg.cn/music/photo_new/T002R1200x1200M000${match.albumMid}.jpg"
+        } else {
+            match.coverUrl.takeIf { it.startsWith("http") }
+        }
+    }
+
+    private suspend fun neteaseCoverFallback(track: DemoTrack, title: String, artist: String): String? =
+        withContext(Dispatchers.IO) {
+            val keyword = listOf(title, artist).filter { it.isNotBlank() }.joinToString(" ")
+            val encoded = java.net.URLEncoder.encode(keyword, "UTF-8")
+            val searchRequest = Request.Builder()
+                .url("https://music.163.com/api/search/get/web?s=$encoded&type=1&limit=5")
+                .header("User-Agent", UA)
+                .build()
+            val searchBody = httpClient.newCall(searchRequest).execute().use { response ->
+                if (!response.isSuccessful) return@withContext null
+                response.body.string()
+            }
+            val songs = org.json.JSONObject(searchBody)
+                .optJSONObject("result")
+                ?.optJSONArray("songs")
+                ?: return@withContext null
+            val wantedTitle = normalizeQuery(title)
+            val wantedArtist = normalizeQuery(artist)
+            var albumId = 0L
+            for (i in 0 until songs.length()) {
+                val song = songs.optJSONObject(i) ?: continue
+                if (normalizeQuery(song.optString("name")) != wantedTitle) continue
+                val artists = song.optJSONArray("artists")
+                val names = buildList {
+                    if (artists != null) {
+                        for (j in 0 until artists.length()) {
+                            artists.optJSONObject(j)?.optString("name")
+                                ?.takeIf { it.isNotBlank() }?.let { add(it) }
+                        }
+                    }
+                }.joinToString("/")
+                if (wantedArtist.isNotBlank() && names.isNotBlank() &&
+                    !normalizeQuery(names).contains(wantedArtist) && !wantedArtist.contains(normalizeQuery(names))
+                ) continue
+                val duration = song.optLong("duration", 0L)
+                if (track.durationMs > 0L && duration > 0L &&
+                    kotlin.math.abs(duration - track.durationMs) > 20_000L
+                ) continue
+                albumId = song.optJSONObject("album")?.optLong("id", 0L) ?: 0L
+                if (albumId > 0L) break
+            }
+            if (albumId <= 0L) return@withContext null
+            val albumRequest = Request.Builder()
+                .url("https://music.163.com/api/album/$albumId")
+                .header("User-Agent", UA)
+                .build()
+            val albumBody = httpClient.newCall(albumRequest).execute().use { response ->
+                if (!response.isSuccessful) return@withContext null
+                response.body.string()
+            }
+            org.json.JSONObject(albumBody)
+                .optJSONObject("album")
+                ?.optString("picUrl")
+                ?.takeIf { it.startsWith("http") }
+        }
+
+    private suspend fun coverArtArchiveFallback(title: String, artist: String): String? {
+        val query = buildString {
+            append("release:\"")
+            append(title.replace("\"", ""))
+            append('"')
+            if (artist.isNotBlank() && artist != "未知歌手") {
+                append(" AND artist:\"")
+                append(artist.replace("\"", ""))
+                append('"')
+            }
+        }
+        val encoded = java.net.URLEncoder.encode(query, "UTF-8")
+        val wait = synchronized(musicBrainzLock) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            val delayMs = (lastMusicBrainzAt + 1_100L - now).coerceAtLeast(0L)
+            lastMusicBrainzAt = now + delayMs
+            delayMs
+        }
+        if (wait > 0L) delay(wait)
+        val request = Request.Builder()
+            .url("https://musicbrainz.org/ws/2/release-group/?query=$encoded&fmt=json&limit=5")
+            .header("User-Agent", "MuYin/0.11.17 (https://github.com/Zxxy326/MuYin)")
+            .header("Accept", "application/json")
+            .build()
+        val body = httpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return null
+            response.body.string()
+        }
+        val groups = org.json.JSONObject(body).optJSONArray("release-groups") ?: return null
+        for (i in 0 until groups.length()) {
+            val group = groups.optJSONObject(i) ?: continue
+            if (group.optInt("score", 0) < 70) continue
+            val id = group.optString("id")
+            if (id.matches(Regex("[a-f0-9-]{36}"))) {
+                return "https://coverartarchive.org/release-group/$id/front-1200"
+            }
+        }
+        return null
+    }
 
     /**
      * 真实封面补全：已有封面直接返回；在线曲目先试 JS pic；
@@ -260,37 +415,55 @@ class AppContainer(context: Context) {
         }
         val excluded = failedScriptsByTrack[trackKey].orEmpty()
         val sources = listOfNotNull(preferredSource?.takeIf { it.isNotBlank() }, track.onlineSource).distinct()
-        for (source in sources) {
+        val deadline = android.os.SystemClock.elapsedRealtime() + RESOLVE_BUDGET_MS
+        var found: String? = null
+        direct@ for (source in sources) {
             for (candidate in candidates.distinct()) {
-                val resolved = lxEngine.getPlayUrlWithOrigin(
-                    source = source,
-                    songInfo = info,
-                    quality = candidate,
-                    excludeFiles = excluded,
-                    validate = { url ->
-                        StreamUrlValidator.isUsable(source, url) &&
-                            withContext(Dispatchers.IO) { isPlayable(url) }
-                    },
-                )
+                val remaining = deadline - android.os.SystemClock.elapsedRealtime()
+                if (remaining <= 0L) break@direct
+                val resolved = withTimeoutOrNull(remaining) {
+                    lxEngine.getPlayUrlWithOrigin(
+                        source = source,
+                        songInfo = info,
+                        quality = candidate,
+                        excludeFiles = excluded,
+                        validate = { url ->
+                            StreamUrlValidator.isUsable(source, url) &&
+                                withContext(Dispatchers.IO) { isPlayable(url) }
+                        },
+                    )
+                }
                 if (resolved != null) {
                     rememberUrl(cacheKey, songKey, source, qualityKey, resolved.url)
                     lastScriptByTrack[trackKey] = resolved.fileName
                     failedScriptsByTrack.remove(trackKey)
-                    return resolved.url
+                    found = resolved.url
+                    break@direct
                 }
                 if (source == "wy") {
-                    resolveBuiltInWy(track)?.let { url ->
-                        rememberUrl(cacheKey, songKey, "wy", qualityKey, url)
-                        return url
+                    val wyRemaining = deadline - android.os.SystemClock.elapsedRealtime()
+                    if (wyRemaining <= 0L) break@direct
+                    val builtIn = withTimeoutOrNull(wyRemaining) { resolveBuiltInWy(track) }
+                    if (builtIn != null) {
+                        rememberUrl(cacheKey, songKey, "wy", qualityKey, builtIn)
+                        found = builtIn
+                        break@direct
                     }
                 }
             }
         }
+        if (found != null) return found
         if (attempt >= 1) {
-            crossSourceFallback(track, preferredQuality)?.let { url ->
+            val remaining = deadline - android.os.SystemClock.elapsedRealtime()
+            val fallback = if (remaining > 0L) {
+                withTimeoutOrNull(remaining) { crossSourceFallback(track, preferredQuality) }
+            } else {
+                null
+            }
+            if (fallback != null) {
                 val stamp = android.os.SystemClock.elapsedRealtime()
-                streamUrlCache[cacheKey] = url to stamp
-                return url
+                streamUrlCache[cacheKey] = fallback to stamp
+                return fallback
             }
         }
         return null
@@ -453,5 +626,6 @@ class AppContainer(context: Context) {
 
     private companion object {
         const val UA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+        const val RESOLVE_BUDGET_MS = 15_000L
     }
 }
